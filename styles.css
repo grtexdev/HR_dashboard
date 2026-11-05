@@ -126,7 +126,7 @@ h1, h2, h3, h4, h5, h6, .font-heading {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
+  padding: 10px 14px;
   border-radius: 12px;
   color: #94A3B8;
   font-weight: 500;
@@ -137,7 +137,7 @@ h1, h2, h3, h4, h5, h6, .font-heading {
 
 .sidebar-item:hover {
   color: #F8FAFC;
-  background-color: rgba(255, 255, 255, 0.05);
+  background-color: rgba(255, 255, 255, 0.06);
 }
 
 .sidebar-item.active {
@@ -147,16 +147,13 @@ h1, h2, h3, h4, h5, h6, .font-heading {
   box-shadow: 0 4px 14px var(--sidebar-glow);
 }
 
-.sidebar-item.active::before {
-  content: '';
-  position: absolute;
-  left: -12px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 4px;
-  height: 20px;
-  background: #FFFFFF;
-  border-radius: 0 4px 4px 0;
+.sidebar-item.active i {
+  color: #FFFFFF;
+}
+
+.sidebar-item.active .sidebar-badge {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+  color: #FFFFFF !important;
 }
 
 /* Category Badge Gradients for Reports */
@@ -325,6 +322,53 @@ dialog::backdrop {
 .count-up {
   display: inline-block;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Calculation Info Buttons & Modal Styling */
+.calc-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: #94A3B8;
+  background: transparent;
+  border: 1px solid transparent;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.calc-info-btn:hover {
+  color: #4F46E5;
+  background: rgba(79, 70, 229, 0.08);
+  border-color: rgba(79, 70, 229, 0.2);
+  transform: scale(1.08);
+}
+[data-theme="dark"] .calc-info-btn:hover {
+  color: #818CF8;
+  background: rgba(129, 140, 248, 0.15);
+  border-color: rgba(129, 140, 248, 0.3);
+}
+
+/* Smooth Dialog Backdrop & Enter Animation */
+dialog#calculationModal {
+  animation: modalScaleIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+dialog#calculationModal::backdrop {
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+@keyframes modalScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 /* Print Stylesheet for Reports & MIS */
