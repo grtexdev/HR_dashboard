@@ -36,6 +36,9 @@ const APP_STATE = {
       entity: 'ALL',
       department: 'ALL',
       status: 'ALL',
+      datePreset: 'ALL',
+      dateFrom: '',
+      dateTo: '',
       search: ''
     },
     chartType: 'bar'
@@ -96,6 +99,12 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function initCommandCenter() {
+  updateHeroGreeting();
+  setupSpotlightCards();
+  setupDialogCloseHandlers();
+  applyStaggerFallback('#sectionKpis > .kpi-card');
+  applyStaggerFallback('#alertsPanelList > .alert-item');
+
   loadData();
   setupGlobalFilterOptions();
   applyGlobalFilters();
@@ -233,11 +242,15 @@ function onGlobalSearch(query) {
 
 function applyGlobalFilters() {
   if (!APP_STATE.rawData) return;
-  const { entity, search } = APP_STATE.globalFilters;
+  const { entity, dateRange, search } = APP_STATE.globalFilters;
+  const { from: gFrom, to: gTo } = getDateBoundsForPreset(dateRange);
+
+  const empCompanyMap = buildEmployeeCompanyMap(APP_STATE.rawData.employees || []);
 
   // 1. Employees Filter
   APP_STATE.filteredData.employees = (APP_STATE.rawData.employees || []).filter(e => {
     if (entity !== 'ALL' && !matchesEntity(e.company, entity)) return false;
+    if ((gFrom || gTo) && !matchesDateRange(e.doj, gFrom, gTo)) return false;
     if (search) {
       const match = (e.name || '').toLowerCase().includes(search) ||
                     String(e.id || '').includes(search) ||
@@ -264,18 +277,25 @@ function applyGlobalFilters() {
   // 4. Closed Positions
   APP_STATE.filteredData.closedPositions = (APP_STATE.rawData.closedPositions || []).filter(p => {
     if (entity !== 'ALL' && !matchesEntity(p.company, entity)) return false;
+    if ((gFrom || gTo) && !matchesDateRange(p.doj || p.closureDate, gFrom, gTo)) return false;
     return true;
   });
 
   // 5. Exit List
   APP_STATE.filteredData.exitList = (APP_STATE.rawData.exitList || []).filter(x => {
-    if (search && !(x.name || '').toLowerCase().includes(search)) return false;
+    const comp = x.company || empCompanyMap.get(String(x.empId || '').trim()) || '';
+    if (entity !== 'ALL' && comp && !matchesEntity(comp, entity)) return false;
+    if ((gFrom || gTo) && !matchesDateRange(x.lwd, gFrom, gTo)) return false;
+    if (search && !(`${x.name || ''} ${x.department || ''} ${x.empId || ''}`).toLowerCase().includes(search)) return false;
     return true;
   });
 
   // 6. Entry List
   APP_STATE.filteredData.entryList = (APP_STATE.rawData.entryList || []).filter(n => {
-    if (search && !(n.name || '').toLowerCase().includes(search)) return false;
+    const comp = n.company || empCompanyMap.get(String(n.empId || '').trim()) || '';
+    if (entity !== 'ALL' && comp && !matchesEntity(comp, entity)) return false;
+    if ((gFrom || gTo) && !matchesDateRange(n.doj, gFrom, gTo)) return false;
+    if (search && !(`${n.name || ''} ${n.department || ''} ${n.empId || ''}`).toLowerCase().includes(search)) return false;
     return true;
   });
 
@@ -283,18 +303,116 @@ function applyGlobalFilters() {
   updateKpiCards();
   renderApexCharts();
   renderReportsCatalog();
+  renderRecentMilestones();
 }
 
 function matchesEntity(compStr, entityFilter) {
   if (!compStr) return false;
-  const c = compStr.toUpperCase();
-  const f = entityFilter.toUpperCase();
+  const c = compStr.toUpperCase().trim();
+  const f = entityFilter.toUpperCase().trim();
+  if (f === 'ALL') return true;
   if (f === 'GRETEX CORPORATE SERVICES LIMITED' && (c.includes('GCSL') || c.includes('CORPORATE'))) return true;
   if (f === 'GRETEX INDUSTRIES LIMITED' && (c.includes('GIL') || c.includes('INDUSTRIES'))) return true;
   if (f === 'GRETEX SHARE BROKING LIMITED' && (c.includes('GSBL') || c.includes('SHARE BROKING'))) return true;
   if (f === 'BAHUTEX VENTURES LIMITED' && c.includes('BAHUTEX')) return true;
-  if (f === 'OTHER' && !c.includes('GRETEX') && !c.includes('BAHUTEX')) return true;
-  return c.includes(f) || f.includes(c);
+  if (f === 'GRETEX AUDIOTECH LLP' && c.includes('AUDIOTECH')) return true;
+  if (f === 'OTHER' && !c.includes('GRETEX') && !c.includes('BAHUTEX') && !c.includes('GCSL') && !c.includes('GIL') && !c.includes('GSBL')) return true;
+  return c === f || c.includes(f) || f.includes(c);
+}
+
+function matchesDept(deptStr, deptFilter) {
+  if (!deptFilter || deptFilter === 'ALL') return true;
+  if (!deptStr) return false;
+  return deptStr.trim().toLowerCase() === deptFilter.trim().toLowerCase();
+}
+
+function buildEmployeeCompanyMap(employees) {
+  const map = new Map();
+  (employees || []).forEach(e => {
+    if (e.id !== undefined && e.id !== null && String(e.id).trim() !== '') {
+      map.set(String(e.id).trim(), e.company || '');
+    }
+  });
+  return map;
+}
+
+function parseFlexibleDate(val) {
+  if (!val) return null;
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
+  const str = String(val).trim();
+  if (!str || str === '-') return null;
+
+  // YYYY-MM-DD or ISO string
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const d = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmyMatch) {
+    const d = new Date(Number(dmyMatch[3]), Number(dmyMatch[2]) - 1, Number(dmyMatch[1]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  const parsed = new Date(str);
+  return isNaN(parsed.getTime()) ? null : new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+}
+
+function formatDateInput(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getDateBoundsForPreset(preset) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  if (!preset || preset === 'ALL' || preset === 'CUSTOM') {
+    return { from: '', to: '' };
+  }
+  if (preset === 'THIS_MONTH') {
+    const first = new Date(today.getFullYear(), today.getMonth(), 1);
+    const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    return { from: formatDateInput(first), to: formatDateInput(last) };
+  }
+  if (preset === 'LAST_MONTH') {
+    const first = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const last = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { from: formatDateInput(first), to: formatDateInput(last) };
+  }
+  if (preset === 'LAST_30') {
+    const start = new Date(today);
+    start.setDate(start.getDate() - 30);
+    return { from: formatDateInput(start), to: formatDateInput(today) };
+  }
+  if (preset === 'LAST_90') {
+    const start = new Date(today);
+    start.setDate(start.getDate() - 90);
+    return { from: formatDateInput(start), to: formatDateInput(today) };
+  }
+  if (preset === 'FY2026') {
+    return { from: '2026-04-01', to: '2027-03-31' };
+  }
+  return { from: '', to: '' };
+}
+
+function matchesDateRange(dateVal, dateFrom, dateTo) {
+  if (!dateFrom && !dateTo) return true;
+  const d = parseFlexibleDate(dateVal);
+  if (!d) return false;
+  if (dateFrom) {
+    const fromD = parseFlexibleDate(dateFrom);
+    if (fromD && d < fromD) return false;
+  }
+  if (dateTo) {
+    const toD = parseFlexibleDate(dateTo);
+    if (toD && d > toD) return false;
+  }
+  return true;
 }
 
 // ==============================================================================
@@ -327,19 +445,30 @@ function updateKpiCards() {
 function animateCount(elemId, target) {
   const el = document.getElementById(elemId);
   if (!el) return;
-  const current = parseInt(el.textContent.replace(/[^0-9]/g, ''), 10) || 0;
-  const duration = 600;
-  const step = Math.ceil((target - current) / (duration / 25));
-  let val = current;
-  const timer = setInterval(() => {
-    val += step;
-    if ((step > 0 && val >= target) || (step < 0 && val <= target) || step === 0) {
-      el.textContent = target;
-      clearInterval(timer);
+  const start = parseInt(el.textContent.replace(/[^0-9]/g, ''), 10) || 0;
+  if (start === target) return;
+
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    el.textContent = target;
+    return;
+  }
+
+  const duration = 650;
+  const startTime = performance.now();
+
+  function tick(now) {
+    const elapsed = now - startTime;
+    const progress = Math.min(elapsed / duration, 1);
+    const eased = 1 - Math.pow(1 - progress, 4); // easeOutQuart
+    el.textContent = Math.round(start + (target - start) * eased);
+    if (progress < 1) {
+      requestAnimationFrame(tick);
     } else {
-      el.textContent = val;
+      el.textContent = target;
     }
-  }, 25);
+  }
+
+  requestAnimationFrame(tick);
 }
 
 function renderSparkline(elemId, data, color) {
@@ -736,7 +865,7 @@ function renderReportsCatalog() {
     const catClass = getCategoryColorClass(r.cat);
 
     return `
-      <div class="card-surface card-hover overflow-hidden flex flex-col justify-between relative group cursor-pointer" onclick="openReportDetail('${r.id}')">
+      <div class="report-card spotlight-card card-surface card-hover overflow-hidden flex flex-col justify-between relative group cursor-pointer" onclick="openReportDetail('${r.id}', 'reports', this)">
         
         <!-- Top Gradient Strip -->
         <div class="h-1.5 w-full ${catClass}"></div>
@@ -787,6 +916,7 @@ function renderReportsCatalog() {
   }).join('');
 
   lucide.createIcons();
+  applyStaggerFallback('#reportsGridContainer > .report-card');
 }
 
 function setReportCategoryFilter(cat) {
@@ -825,7 +955,7 @@ function toggleFavourite(reportId) {
 // ==============================================================================
 // 5. REPORT DETAIL VIEW (IN-PLACE FULL VIEW)
 // ==============================================================================
-function openReportDetail(reportId, navOrigin = 'reports') {
+function openReportDetail(reportId, navOrigin = 'reports', triggerCard = null) {
   const config = REPORTS_CONFIG.find(r => r.id === reportId);
   if (!config) return;
 
@@ -833,25 +963,53 @@ function openReportDetail(reportId, navOrigin = 'reports') {
   APP_STATE.reportNavOrigin = navOrigin;
   APP_STATE.detailReportState.reportConfig = config;
   APP_STATE.detailReportState.page = 1;
-  APP_STATE.detailReportState.filters = { entity: 'ALL', department: 'ALL', status: 'ALL', search: '' };
+  APP_STATE.detailReportState.filters = {
+    entity: 'ALL',
+    department: 'ALL',
+    status: 'ALL',
+    datePreset: 'ALL',
+    dateFrom: '',
+    dateTo: '',
+    search: ''
+  };
 
-  // Set Header Band
-  const headerBand = document.getElementById('reportDetailHeaderBand');
-  if (headerBand) {
-    headerBand.className = `rounded-2xl p-6 text-white shadow-lg space-y-2 ${getCategoryColorClass(config.cat)}`;
+  if (triggerCard) {
+    document.querySelectorAll('.report-card[data-vt-active]').forEach(el => {
+      el.style.viewTransitionName = '';
+      el.removeAttribute('data-vt-active');
+    });
+    triggerCard.style.viewTransitionName = 'report-hero';
+    triggerCard.setAttribute('data-vt-active', 'true');
   }
-  setElementText('detailReportCatBadge', config.cat);
-  setElementText('detailReportTitle', config.title);
-  setElementText('detailReportDesc', config.desc);
 
-  // Setup detail filters dropdowns
-  setupDetailFilterDropdowns();
+  const applyDetailDOM = () => {
+    // Set Header Band
+    const headerBand = document.getElementById('reportDetailHeaderBand');
+    if (headerBand) {
+      headerBand.className = `rounded-2xl p-6 text-white shadow-lg space-y-2 ${getCategoryColorClass(config.cat)}`;
+    }
+    setElementText('detailReportCatBadge', config.cat);
+    setElementText('detailReportTitle', config.title);
+    setElementText('detailReportDesc', config.desc);
 
-  // Load Report Data
-  generateDetailReportData();
+    // Setup detail filters dropdowns & reset inputs
+    setupDetailFilterDropdowns();
+    syncDetailFilterInputs();
 
-  // Switch view
-  navigateTo('report-detail', navOrigin);
+    // Load Report Data
+    generateDetailReportData();
+
+    // Switch view
+    applyNavigationDOM('report-detail', navOrigin);
+  };
+
+  runViewTransition(applyDetailDOM, () => {
+    document.getElementById('detailReportTitle')?.focus();
+    if (triggerCard) {
+      triggerCard.style.viewTransitionName = '';
+      triggerCard.removeAttribute('data-vt-active');
+    }
+  });
 }
 
 function navigateBackToReports() {
@@ -865,46 +1023,104 @@ function navigateBackToReports() {
 function setupDetailFilterDropdowns() {
   const entitySel = document.getElementById('detailFilterEntity');
   const deptSel = document.getElementById('detailFilterDept');
+  const raw = APP_STATE.rawData || {};
 
   if (entitySel) {
-    entitySel.innerHTML = `
-      <option value="ALL">All Entities</option>
-      <option value="GRETEX CORPORATE SERVICES LIMITED">Gretex Corporate (GCSL)</option>
-      <option value="GRETEX INDUSTRIES LIMITED">Gretex Industries (GIL)</option>
-      <option value="GRETEX SHARE BROKING LIMITED">Gretex Share Broking (GSBL)</option>
-      <option value="BAHUTEX VENTURES LIMITED">Bahutex Ventures</option>
-      <option value="OTHER">Other Entities</option>
-    `;
+    const standardEntities = [
+      { value: 'GRETEX CORPORATE SERVICES LIMITED', label: 'Gretex Corporate (GCSL)' },
+      { value: 'GRETEX INDUSTRIES LIMITED', label: 'Gretex Industries (GIL)' },
+      { value: 'GRETEX SHARE BROKING LIMITED', label: 'Gretex Share Broking (GSBL)' },
+      { value: 'BAHUTEX VENTURES LIMITED', label: 'Bahutex Ventures' },
+      { value: 'GRETEX AUDIOTECH LLP', label: 'Gretex Audiotech' },
+      { value: 'OTHER', label: 'Other Entities' }
+    ];
+    entitySel.innerHTML = '<option value="ALL">All Entities</option>' +
+      standardEntities.map(e => `<option value="${e.value}">${e.label}</option>`).join('');
   }
 
-  if (deptSel && APP_STATE.rawData) {
-    const depts = new Set();
-    (APP_STATE.rawData.employees || []).forEach(e => {
-      if (e.department && e.department !== 'Not Specified') depts.add(e.department);
-    });
+  if (deptSel) {
+    const deptMap = new Map();
+    const collectDept = (d) => {
+      if (!d) return;
+      const clean = String(d).trim();
+      if (!clean || clean === 'Not Specified') return;
+      const key = clean.toLowerCase();
+      if (!deptMap.has(key)) deptMap.set(key, clean);
+    };
+    (raw.employees || []).forEach(e => collectDept(e.department));
+    (raw.exitList || []).forEach(x => collectDept(x.department));
+    (raw.entryList || []).forEach(n => collectDept(n.department));
+    (raw.openPositions || []).forEach(p => collectDept(p.department));
+    (raw.holdPositions || []).forEach(p => collectDept(p.department));
+    (raw.closedPositions || []).forEach(p => collectDept(p.department));
+
     deptSel.innerHTML = '<option value="ALL">All Departments</option>';
-    Array.from(depts).sort().forEach(d => {
+    Array.from(deptMap.values()).sort((a, b) => a.localeCompare(b)).forEach(d => {
       deptSel.innerHTML += `<option value="${d}">${d}</option>`;
     });
   }
 }
 
+function syncDetailFilterInputs() {
+  const f = APP_STATE.detailReportState.filters;
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  };
+  setVal('detailFilterEntity', f.entity || 'ALL');
+  setVal('detailFilterDept', f.department || 'ALL');
+  setVal('detailFilterStatus', f.status || 'ALL');
+  setVal('detailFilterDatePreset', f.datePreset || 'ALL');
+  setVal('detailFilterDateFrom', f.dateFrom || '');
+  setVal('detailFilterDateTo', f.dateTo || '');
+  setVal('detailTableSearch', f.search || '');
+}
+
+function onDetailDatePresetChange() {
+  const preset = document.getElementById('detailFilterDatePreset')?.value || 'ALL';
+  if (preset !== 'CUSTOM') {
+    const { from, to } = getDateBoundsForPreset(preset);
+    const fromEl = document.getElementById('detailFilterDateFrom');
+    const toEl = document.getElementById('detailFilterDateTo');
+    if (fromEl) fromEl.value = from;
+    if (toEl) toEl.value = to;
+  }
+  applyDetailFilters();
+}
+
+function onDetailCustomDateChange() {
+  const presetEl = document.getElementById('detailFilterDatePreset');
+  if (presetEl) presetEl.value = 'CUSTOM';
+  applyDetailFilters();
+}
+
 function applyDetailFilters() {
-  APP_STATE.detailReportState.filters.entity = document.getElementById('detailFilterEntity')?.value || 'ALL';
-  APP_STATE.detailReportState.filters.department = document.getElementById('detailFilterDept')?.value || 'ALL';
-  APP_STATE.detailReportState.filters.status = document.getElementById('detailFilterStatus')?.value || 'ALL';
-  APP_STATE.detailReportState.filters.search = (document.getElementById('detailTableSearch')?.value || '').trim().toLowerCase();
+  const f = APP_STATE.detailReportState.filters;
+  f.entity = document.getElementById('detailFilterEntity')?.value || 'ALL';
+  f.department = document.getElementById('detailFilterDept')?.value || 'ALL';
+  f.status = document.getElementById('detailFilterStatus')?.value || 'ALL';
+  f.datePreset = document.getElementById('detailFilterDatePreset')?.value || 'ALL';
+  f.dateFrom = document.getElementById('detailFilterDateFrom')?.value || '';
+  f.dateTo = document.getElementById('detailFilterDateTo')?.value || '';
+  f.search = (document.getElementById('detailTableSearch')?.value || '').trim().toLowerCase();
   APP_STATE.detailReportState.page = 1;
 
   generateDetailReportData();
 }
 
 function resetDetailFilters() {
-  if (document.getElementById('detailFilterEntity')) document.getElementById('detailFilterEntity').value = 'ALL';
-  if (document.getElementById('detailFilterDept')) document.getElementById('detailFilterDept').value = 'ALL';
-  if (document.getElementById('detailFilterStatus')) document.getElementById('detailFilterStatus').value = 'ALL';
-  if (document.getElementById('detailTableSearch')) document.getElementById('detailTableSearch').value = '';
-  applyDetailFilters();
+  APP_STATE.detailReportState.filters = {
+    entity: 'ALL',
+    department: 'ALL',
+    status: 'ALL',
+    datePreset: 'ALL',
+    dateFrom: '',
+    dateTo: '',
+    search: ''
+  };
+  syncDetailFilterInputs();
+  APP_STATE.detailReportState.page = 1;
+  generateDetailReportData();
 }
 
 /**
@@ -915,64 +1131,122 @@ function generateDetailReportData() {
   const raw = APP_STATE.rawData;
   if (!reportConfig || !raw) return;
 
+  const empCompanyMap = buildEmployeeCompanyMap(raw.employees || []);
   let columns = [];
   let rows = [];
+
+  const isClearedRow = (r) => Boolean(r.accounts && r.admin && r.compliance && r.hod && r.hr && r.it && r.emp);
 
   // Determine dataset based on category
   if (reportConfig.cat === 'Headcount') {
     columns = ['id', 'name', 'company', 'designation', 'department', 'doj', 'status'];
     rows = (raw.employees || []).filter(e => {
-      if (filters.status !== 'ALL' && e.status !== filters.status) return false;
+      if (reportConfig.id === 'R1' && filters.status === 'ALL' && e.status !== 'ACTIVE') {
+        // Default R1 shows all if user didn't restrict, or keep consistent with filter
+      }
+      if (filters.status === 'ACTIVE' && e.status !== 'ACTIVE') return false;
+      if (filters.status === 'INACTIVE' && e.status !== 'INACTIVE') return false;
       if (filters.entity !== 'ALL' && !matchesEntity(e.company, filters.entity)) return false;
       if (filters.department !== 'ALL' && !matchesDept(e.department, filters.department)) return false;
+      if ((filters.dateFrom || filters.dateTo) && !matchesDateRange(e.doj, filters.dateFrom, filters.dateTo)) return false;
       if (filters.search) {
-        const str = `${e.name} ${e.id} ${e.designation} ${e.department}`.toLowerCase();
+        const str = `${e.name || ''} ${e.id || ''} ${e.designation || ''} ${e.department || ''} ${e.company || ''}`.toLowerCase();
         if (!str.includes(filters.search)) return false;
       }
       return true;
     });
   } else if (reportConfig.cat === 'Recruitment') {
     columns = ['srNo', 'company', 'position', 'department', 'stage', 'count', 'jobAge', 'interviewer'];
-    const base = reportConfig.id === 'R21' ? (raw.holdPositions || []) :
-                 reportConfig.id === 'R22' ? (raw.closedPositions || []) : (raw.openPositions || []);
+    let base = reportConfig.id === 'R21' ? (raw.holdPositions || []) :
+               reportConfig.id === 'R22' ? (raw.closedPositions || []) : (raw.openPositions || []);
+    if (reportConfig.id === 'R20') {
+      base = base.filter(p => (p.jobAge || 0) >= 60);
+    }
     rows = base.filter(p => {
       if (filters.entity !== 'ALL' && !matchesEntity(p.company, filters.entity)) return false;
       if (filters.department !== 'ALL' && !matchesDept(p.department, filters.department)) return false;
+      if (filters.dateFrom || filters.dateTo) {
+        const dateVal = p.doj || p.closureDate || p.requisitionDate || p.date;
+        if (dateVal && !matchesDateRange(dateVal, filters.dateFrom, filters.dateTo)) return false;
+      }
       if (filters.search) {
-        const str = `${p.position} ${p.department} ${p.interviewer}`.toLowerCase();
+        const str = `${p.position || ''} ${p.department || ''} ${p.company || ''} ${p.stage || ''} ${p.interviewer || ''}`.toLowerCase();
         if (!str.includes(filters.search)) return false;
       }
       return true;
     });
   } else if (reportConfig.cat === 'Attrition') {
-    columns = ['srNo', 'empId', 'name', 'department', 'lwd', 'accounts', 'admin', 'compliance', 'it', 'hr'];
-    rows = (raw.exitList || []).filter(x => {
+    columns = ['srNo', 'empId', 'name', 'company', 'department', 'lwd', 'accounts', 'admin', 'compliance', 'it', 'hr'];
+    let base = (raw.exitList || []).map(x => ({
+      ...x,
+      company: x.company || empCompanyMap.get(String(x.empId || '').trim()) || ''
+    }));
+    if (reportConfig.id === 'R17') {
+      base = base.filter(x => !isClearedRow(x));
+    }
+    rows = base.filter(x => {
+      if (filters.entity !== 'ALL' && !matchesEntity(x.company, filters.entity)) return false;
       if (filters.department !== 'ALL' && !matchesDept(x.department, filters.department)) return false;
-      if (filters.search && !(x.name || '').toLowerCase().includes(filters.search)) return false;
+      if (filters.status === 'PENDING' && isClearedRow(x)) return false;
+      if (filters.status === 'CLEARED' && !isClearedRow(x)) return false;
+      if ((filters.dateFrom || filters.dateTo) && !matchesDateRange(x.lwd, filters.dateFrom, filters.dateTo)) return false;
+      if (filters.search) {
+        const str = `${x.name || ''} ${x.empId || ''} ${x.department || ''} ${x.company || ''} ${x.lwd || ''}`.toLowerCase();
+        if (!str.includes(filters.search)) return false;
+      }
       return true;
     });
   } else if (reportConfig.cat === 'Onboarding') {
-    columns = ['srNo', 'empId', 'name', 'department', 'doj', 'accounts', 'admin', 'compliance', 'it', 'hr'];
-    rows = (raw.entryList || []).filter(n => {
+    columns = ['srNo', 'empId', 'name', 'company', 'department', 'doj', 'accounts', 'admin', 'compliance', 'it', 'hr'];
+    let base = (raw.entryList || []).map(n => ({
+      ...n,
+      company: n.company || empCompanyMap.get(String(n.empId || '').trim()) || ''
+    }));
+    rows = base.filter(n => {
+      if (filters.entity !== 'ALL' && !matchesEntity(n.company, filters.entity)) return false;
       if (filters.department !== 'ALL' && !matchesDept(n.department, filters.department)) return false;
-      if (filters.search && !(n.name || '').toLowerCase().includes(filters.search)) return false;
+      if (filters.status === 'PENDING' && isClearedRow(n)) return false;
+      if (filters.status === 'CLEARED' && !isClearedRow(n)) return false;
+      if ((filters.dateFrom || filters.dateTo) && !matchesDateRange(n.doj, filters.dateFrom, filters.dateTo)) return false;
+      if (filters.search) {
+        const str = `${n.name || ''} ${n.empId || ''} ${n.department || ''} ${n.company || ''} ${n.doj || ''}`.toLowerCase();
+        if (!str.includes(filters.search)) return false;
+      }
       return true;
     });
   } else {
     // Audit & MIS
-    columns = ['id', 'name', 'company', 'designation', 'department', 'doj'];
-    rows = (raw.employees || []).slice(0, 30);
+    columns = ['id', 'name', 'company', 'designation', 'department', 'doj', 'status'];
+    rows = (raw.employees || []).filter(e => {
+      if (filters.status === 'ACTIVE' && e.status !== 'ACTIVE') return false;
+      if (filters.status === 'INACTIVE' && e.status !== 'INACTIVE') return false;
+      if (filters.entity !== 'ALL' && !matchesEntity(e.company, filters.entity)) return false;
+      if (filters.department !== 'ALL' && !matchesDept(e.department, filters.department)) return false;
+      if ((filters.dateFrom || filters.dateTo) && !matchesDateRange(e.doj, filters.dateFrom, filters.dateTo)) return false;
+      if (filters.search) {
+        const str = `${e.name || ''} ${e.id || ''} ${e.designation || ''} ${e.department || ''} ${e.company || ''}`.toLowerCase();
+        if (!str.includes(filters.search)) return false;
+      }
+      return true;
+    });
   }
 
   APP_STATE.detailReportState.filteredRows = rows;
   APP_STATE.detailReportState.columns = columns;
 
-  // Update Mini KPI Strip
+  // Update Mini KPI Strip dynamically
   setElementText('detailKpiTotal', rows.length);
   const totalEmployees = (raw.employees || []).length || 1;
   setElementText('detailKpiShare', `${Math.round((rows.length / totalEmployees) * 100)}%`);
-  setElementText('detailKpiPrimary', 'GCSL (Corporate)');
-  setElementText('detailKpiAudit', '100% Clean');
+
+  const primaryCounts = {};
+  rows.forEach(r => {
+    const key = r.company || r.department || 'Not Specified';
+    primaryCounts[key] = (primaryCounts[key] || 0) + 1;
+  });
+  const topPrimary = Object.entries(primaryCounts).sort((a, b) => b[1] - a[1])[0];
+  setElementText('detailKpiPrimary', topPrimary ? `${topPrimary[0]} (${topPrimary[1]})` : 'No Matching Data');
+  setElementText('detailKpiAudit', rows.length > 0 ? '100% Filtered' : '0 Matches');
 
   // Render ApexChart in detail view
   renderDetailChart(rows);
@@ -991,16 +1265,30 @@ function renderDetailChart(rows) {
     deptCounts[d] = (deptCounts[d] || 0) + 1;
   });
   const top = Object.entries(deptCounts).sort((a, b) => b[1] - a[1]).slice(0, 7);
+  const chartType = APP_STATE.detailReportState.chartType || 'bar';
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
 
-  renderApexInstance('chartReportDetailApex', {
-    series: [{ name: 'Record Count', data: top.map(t => t[1]) }],
-    chart: { type: 'bar', height: 250, toolbar: { show: false } },
-    plotOptions: { bar: { borderRadius: 6, columnWidth: '40%', distributed: true } },
-    colors: ['#4F46E5', '#06B6D4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#64748B'],
-    xaxis: { categories: top.map(t => t[0].substring(0, 14)) },
-    legend: { show: false },
-    grid: { borderColor: document.documentElement.getAttribute('data-theme') === 'dark' ? '#1E293B' : '#E2E8F0' }
-  });
+  if (chartType === 'donut') {
+    renderApexInstance('chartReportDetailApex', {
+      series: top.length ? top.map(t => t[1]) : [0],
+      labels: top.length ? top.map(t => t[0]) : ['No Data'],
+      chart: { type: 'donut', height: 250 },
+      colors: ['#4F46E5', '#06B6D4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#64748B'],
+      legend: { position: 'bottom', labels: { colors: isDark ? '#94A3B8' : '#64748B', fontSize: '11px' } },
+      stroke: { show: false }
+    });
+  } else {
+    renderApexInstance('chartReportDetailApex', {
+      series: [{ name: 'Record Count', data: top.map(t => t[1]) }],
+      chart: { type: 'bar', height: 250, toolbar: { show: false } },
+      plotOptions: { bar: { borderRadius: 6, columnWidth: '40%', distributed: true } },
+      colors: ['#4F46E5', '#06B6D4', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#64748B'],
+      xaxis: { categories: top.map(t => t[0].substring(0, 16)), labels: { style: { colors: isDark ? '#94A3B8' : '#64748B' } } },
+      yaxis: { labels: { style: { colors: isDark ? '#94A3B8' : '#64748B' } } },
+      legend: { show: false },
+      grid: { borderColor: isDark ? '#1E293B' : '#E2E8F0' }
+    });
+  }
 }
 
 function toggleDetailChartType(type) {
@@ -1066,6 +1354,7 @@ function renderDetailTable() {
   `).join('');
 
   lucide.createIcons();
+  applyStaggerFallback('#reportsGridContainer > .report-card');
 }
 
 function sortDetailTable(col) {
@@ -1138,6 +1427,13 @@ function navigateTo(page, navOrigin = null) {
     return;
   }
 
+  runViewTransition(
+    () => applyNavigationDOM(page, navOrigin),
+    () => document.getElementById('topbarPageTitle')?.focus()
+  );
+}
+
+function applyNavigationDOM(page, navOrigin = null) {
   APP_STATE.activePage = page;
 
   // Pages
@@ -1196,48 +1492,49 @@ function navigateTo(page, navOrigin = null) {
 }
 
 function switchDashboardSubTab(subTab) {
-  APP_STATE.activeSubTab = subTab;
-  document.querySelectorAll('.tab-pill').forEach(t => t.classList.remove('active'));
+  runViewTransition(() => {
+    APP_STATE.activeSubTab = subTab;
+    document.querySelectorAll('.tab-pill').forEach(t => t.classList.remove('active'));
 
-  const activeBtn = document.getElementById(`subTab${subTab.charAt(0).toUpperCase() + subTab.slice(1)}`);
-  if (activeBtn) activeBtn.classList.add('active');
+    const activeBtn = document.getElementById(`subTab${subTab.charAt(0).toUpperCase() + subTab.slice(1)}`);
+    if (activeBtn) activeBtn.classList.add('active');
 
-  const sKpis = document.getElementById('sectionKpis');
-  const sRow2 = document.getElementById('sectionRow2');
-  const sRow3 = document.getElementById('sectionRow3');
-  const sRow4 = document.getElementById('sectionRow4');
-  const sRow5 = document.getElementById('sectionRow5');
+    const sKpis = document.getElementById('sectionKpis');
+    const sRow2 = document.getElementById('sectionRow2');
+    const sRow3 = document.getElementById('sectionRow3');
+    const sRow4 = document.getElementById('sectionRow4');
+    const sRow5 = document.getElementById('sectionRow5');
 
-  if (subTab === 'all') {
-    [sKpis, sRow2, sRow3, sRow4, sRow5].forEach(s => s && (s.style.display = ''));
-  } else if (subTab === 'workforce') {
-    if (sKpis) sKpis.style.display = '';
-    if (sRow2) sRow2.style.display = '';
-    if (sRow3) sRow3.style.display = '';
-    if (sRow4) sRow4.style.display = 'none';
-    if (sRow5) sRow5.style.display = 'none';
-  } else if (subTab === 'attrition') {
-    if (sKpis) sKpis.style.display = '';
-    if (sRow2) sRow2.style.display = 'none';
-    if (sRow3) sRow3.style.display = '';
-    if (sRow4) sRow4.style.display = 'none';
-    if (sRow5) sRow5.style.display = '';
-  } else if (subTab === 'recruitment') {
-    if (sKpis) sKpis.style.display = 'none';
-    if (sRow2) sRow2.style.display = 'none';
-    if (sRow3) sRow3.style.display = 'none';
-    if (sRow4) sRow4.style.display = '';
-    if (sRow5) sRow5.style.display = '';
-  } else if (subTab === 'onboarding') {
-    if (sKpis) sKpis.style.display = 'none';
-    if (sRow2) sRow2.style.display = '';
-    if (sRow3) sRow3.style.display = 'none';
-    if (sRow4) sRow4.style.display = 'none';
-    if (sRow5) sRow5.style.display = '';
-  }
-
-  // Trigger resize so ApexCharts recalculates container bounds cleanly
-  setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+    if (subTab === 'all') {
+      [sKpis, sRow2, sRow3, sRow4, sRow5].forEach(s => s && (s.style.display = ''));
+    } else if (subTab === 'workforce') {
+      if (sKpis) sKpis.style.display = '';
+      if (sRow2) sRow2.style.display = '';
+      if (sRow3) sRow3.style.display = '';
+      if (sRow4) sRow4.style.display = 'none';
+      if (sRow5) sRow5.style.display = 'none';
+    } else if (subTab === 'attrition') {
+      if (sKpis) sKpis.style.display = '';
+      if (sRow2) sRow2.style.display = 'none';
+      if (sRow3) sRow3.style.display = '';
+      if (sRow4) sRow4.style.display = 'none';
+      if (sRow5) sRow5.style.display = '';
+    } else if (subTab === 'recruitment') {
+      if (sKpis) sKpis.style.display = 'none';
+      if (sRow2) sRow2.style.display = 'none';
+      if (sRow3) sRow3.style.display = 'none';
+      if (sRow4) sRow4.style.display = '';
+      if (sRow5) sRow5.style.display = '';
+    } else if (subTab === 'onboarding') {
+      if (sKpis) sKpis.style.display = 'none';
+      if (sRow2) sRow2.style.display = '';
+      if (sRow3) sRow3.style.display = 'none';
+      if (sRow4) sRow4.style.display = 'none';
+      if (sRow5) sRow5.style.display = '';
+    }
+  }, () => {
+    window.dispatchEvent(new Event('resize'));
+  });
 }
 
 // ==============================================================================
@@ -1338,7 +1635,8 @@ function filterDrillDownTable() {
 }
 
 function closeDrillDownModal() {
-  document.getElementById('drillDownModal')?.close();
+  const modal = document.getElementById('drillDownModal');
+  if (modal) closeTopLayer(modal);
 }
 
 function exportDrillDownCSV() {
@@ -1410,7 +1708,8 @@ function openSettingsModal() {
 }
 
 function closeSettingsModal() {
-  document.getElementById('settingsModal')?.close();
+  const modal = document.getElementById('settingsModal');
+  if (modal) closeTopLayer(modal);
 }
 
 function testAndSaveApiUrl() {
@@ -2026,13 +2325,7 @@ function openCalculationModal(metricKey) {
 
 function closeCalculationModal() {
   const modal = document.getElementById('calculationModal');
-  if (modal) {
-    if (typeof modal.close === 'function') {
-      modal.close();
-    } else {
-      modal.removeAttribute('open');
-    }
-  }
+  if (modal) closeTopLayer(modal);
 }
 
 function openCurrentReportCalculation() {
@@ -2049,4 +2342,99 @@ function drillDownFromCalcModal() {
     const rId = currentCalculationKey.replace('report_', '');
     openReportDetail(rId);
   }
+}
+
+// ==============================================================================
+// 11. MODERN MOTION, VIEW TRANSITIONS & TOP-LAYER ANIMATION HELPERS
+// ==============================================================================
+function runViewTransition(domUpdateFn, onAfterFinished) {
+  if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    domUpdateFn();
+    if (typeof onAfterFinished === 'function') onAfterFinished();
+    return;
+  }
+  const transition = document.startViewTransition(() => {
+    domUpdateFn();
+  });
+  transition.finished.finally(() => {
+    if (typeof onAfterFinished === 'function') onAfterFinished();
+  });
+}
+
+function updateHeroGreeting() {
+  const el = document.getElementById('heroGreeting');
+  if (!el) return;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
+  el.textContent = `${greeting}, Anup Singh`;
+}
+
+function setupSpotlightCards() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.addEventListener('pointermove', (e) => {
+    const card = e.target.closest('.spotlight-card');
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
+    card.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    card.style.setProperty('--my', `${e.clientY - rect.top}px`);
+  }, { passive: true });
+}
+
+function applyStaggerFallback(selector) {
+  if (window.CSS?.supports?.('animation-delay: calc(sibling-index() * 0.1s)')) return;
+  document.querySelectorAll(selector).forEach((el, idx) => {
+    el.style.setProperty('--sibling-index', idx + 1);
+  });
+}
+
+let supportsDisplayTransition;
+function canTransitionDisplay() {
+  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return supportsDisplayTransition;
+}
+
+function supportsTopLayerExit() {
+  return window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay();
+}
+
+async function closeTopLayer(element) {
+  if (!element || !element.open) return;
+  if (!supportsTopLayerExit()) {
+    element.setAttribute('data-closing', '');
+    const animations = element.getAnimations({ subtree: true });
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+    }
+    if (!element.hasAttribute('data-closing')) return;
+    element.removeAttribute('data-closing');
+  }
+  if (typeof element.close === 'function') {
+    element.close();
+  } else {
+    element.removeAttribute('open');
+  }
+}
+
+function setupDialogCloseHandlers() {
+  ['drillDownModal', 'settingsModal', 'calculationModal'].forEach((id) => {
+    const dlg = document.getElementById(id);
+    if (!dlg) return;
+    dlg.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      closeTopLayer(dlg);
+    });
+  });
 }

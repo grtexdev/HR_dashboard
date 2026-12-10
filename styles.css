@@ -67,12 +67,24 @@
 body {
   font-family: var(--font-body);
   background-color: var(--bg-page);
+  background-image:
+    radial-gradient(at 12% 8%, rgba(79, 70, 229, 0.07) 0px, transparent 48%),
+    radial-gradient(at 88% 12%, rgba(124, 58, 237, 0.06) 0px, transparent 45%),
+    radial-gradient(at 50% 92%, rgba(14, 165, 233, 0.05) 0px, transparent 50%);
+  background-attachment: fixed;
   color: var(--text-primary);
   margin: 0;
   padding: 0;
   min-height: 100vh;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: background-color 0.25s ease, color 0.25s ease;
   overflow-x: hidden;
+}
+
+[data-theme="dark"] body {
+  background-image:
+    radial-gradient(at 15% 10%, rgba(79, 70, 229, 0.14) 0px, transparent 48%),
+    radial-gradient(at 85% 15%, rgba(124, 58, 237, 0.12) 0px, transparent 45%),
+    radial-gradient(at 50% 90%, rgba(16, 185, 129, 0.07) 0px, transparent 50%);
 }
 
 h1, h2, h3, h4, h5, h6, .font-heading {
@@ -85,16 +97,69 @@ h1, h2, h3, h4, h5, h6, .font-heading {
   border-radius: var(--radius-card);
   border: 1px solid var(--border-light);
   box-shadow: var(--shadow-card);
-  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.24s ease;
 }
 
 .card-hover:hover {
   transform: translateY(-4px);
   box-shadow: var(--shadow-card-hover);
-  border-color: #CBD5E1;
+  border-color: rgba(99, 102, 241, 0.38);
 }
 [data-theme="dark"] .card-hover:hover {
-  border-color: #334155;
+  border-color: rgba(129, 140, 248, 0.42);
+}
+
+/* Interactive Spotlight Card Glow */
+.spotlight-card {
+  position: relative;
+}
+.spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    320px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(99, 102, 241, 0.14),
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spotlight-card:hover::before {
+    opacity: 1;
+  }
+}
+
+/* Executive Hero Banner */
+.hero-command-banner {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(125deg, #0F172A 0%, #1E1B4B 52%, #312E81 100%);
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.35);
+}
+.hero-command-banner::after {
+  content: "";
+  position: absolute;
+  top: -40%;
+  right: -10%;
+  width: 360px;
+  height: 360px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.35) 0%, transparent 70%);
+  pointer-events: none;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: auroraFloat 9s ease-in-out infinite alternate;
+  }
+}
+@keyframes auroraFloat {
+  0% { transform: translate(0, 0) scale(1); }
+  100% { transform: translate(-24px, 18px) scale(1.08); }
 }
 
 /* Sidebar Custom Styling */
@@ -277,11 +342,64 @@ h1, h2, h3, h4, h5, h6, .font-heading {
 [data-theme="dark"] .status-warning { color: #FBBF24; }
 [data-theme="dark"] .status-danger { color: #F87171; }
 
-/* Custom Native Dialog */
+/* Native <dialog> Top-Layer Entry & Exit Animations */
+dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.28s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog {
+    transform: scale(0.94) translateY(10px);
+  }
+}
+
+:is(dialog[open]):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1) translateY(0);
+
+    @starting-style {
+      transform: scale(0.94) translateY(10px);
+    }
+  }
+}
+
 dialog::backdrop {
-  background: rgba(15, 23, 42, 0.6);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.28s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+:is(dialog[open]):where(:not([data-closing]))::backdrop {
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+
+  @starting-style {
+    background: rgba(15, 23, 42, 0);
+    backdrop-filter: blur(0px);
+    -webkit-backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog,
+  dialog::backdrop {
+    transition-duration: 0.1s;
+  }
 }
 
 /* Custom Scrollbars */
@@ -351,24 +469,113 @@ dialog::backdrop {
   border-color: rgba(129, 140, 248, 0.3);
 }
 
-/* Smooth Dialog Backdrop & Enter Animation */
-dialog#calculationModal {
-  animation: modalScaleIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-dialog#calculationModal::backdrop {
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-}
-@keyframes modalScaleIn {
+/* ==============================================================================
+   VIEW TRANSITIONS, STAGGER REVEALS & SCROLL PROGRESS
+   ============================================================================== */
+
+@keyframes cardRevealUp {
   from {
     opacity: 0;
-    transform: scale(0.96) translateY(8px);
+    transform: translateY(14px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: translateY(0) scale(1);
   }
+}
+
+/* Staggered Entrance for KPI Cards, Report Cards & Alert Items */
+@media (prefers-reduced-motion: no-preference) {
+  #sectionKpis > .kpi-card,
+  #reportsGridContainer > .report-card,
+  #alertsPanelList > .alert-item {
+    --stagger-time: 45ms;
+    animation: cardRevealUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--sibling-index, 1) * var(--stagger-time));
+  }
+
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    #sectionKpis > .kpi-card,
+    #reportsGridContainer > .report-card,
+    #alertsPanelList > .alert-item {
+      animation-delay: calc(sibling-index() * var(--stagger-time));
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #sectionKpis > .kpi-card,
+  #reportsGridContainer > .report-card,
+  #alertsPanelList > .alert-item {
+    animation: none;
+  }
+}
+
+/* View Transitions API Customization */
+::view-transition-old(root) {
+  animation: vtFadeOut 0.18s ease-out both;
+}
+::view-transition-new(root) {
+  animation: vtFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes vtFadeOut {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-4px); }
+}
+@keyframes vtFadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+::view-transition-group(report-hero) {
+  animation-duration: 0.36s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+::view-transition-old(report-hero),
+::view-transition-new(report-hero) {
+  height: 100%;
+  border-radius: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* Scroll-Driven Progress Bar inside Main Scroll Container */
+.main-scroll-container {
+  scroll-timeline-name: --main-scroller;
+  scroll-timeline-axis: block;
+}
+
+.scroll-progress-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 60;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #4F46E5, #7C3AED, #06B6D4);
+  pointer-events: none;
+}
+
+@supports (animation-timeline: --main-scroller) {
+  @media (prefers-reduced-motion: no-preference) {
+    .scroll-progress-bar {
+      animation: growProgress linear both;
+      animation-timeline: --main-scroller;
+    }
+  }
+}
+
+@keyframes growProgress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 /* Print Stylesheet for Reports & MIS */
@@ -377,7 +584,7 @@ dialog#calculationModal::backdrop {
     background: #FFFFFF !important;
     color: #000000 !important;
   }
-  .sidebar, .topbar, #dashboardSubTabs, #reportActionsBar, .no-print, button {
+  .sidebar, .topbar, .scroll-progress-bar, #dashboardSubTabs, #reportActionsBar, .no-print, button {
     display: none !important;
   }
   .main-content {
